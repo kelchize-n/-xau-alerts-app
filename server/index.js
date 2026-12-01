@@ -1,5 +1,6 @@
 const http = require('http');
 const { detectOrderBlocks } = require('./orderBlocks');
+const { detectFvgs } = require('./fvg');
 
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.TWELVE_DATA_KEY;
@@ -108,43 +109,10 @@ function aggregate(candles, minutes) {
     }));
 }
 
-// Fair value gap: candle 1 and candle 3 do not overlap.
-// Bullish: low of candle 3 is above high of candle 1.
-// Bearish: high of candle 3 is below low of candle 1.
-// A gap is marked filled once price later trades back into it.
-function findGaps(candles) {
-  const gaps = [];
-  for (let i = 2; i < candles.length; i++) {
-    const c1 = candles[i - 2];
-    const c3 = candles[i];
-    let gap = null;
-    if (c3.low > c1.high) {
-      gap = { type: 'bullish', low: c1.high, high: c3.low };
-    } else if (c3.high < c1.low) {
-      gap = { type: 'bearish', low: c3.high, high: c1.low };
-    }
-    if (!gap) continue;
-    let filled = false;
-    for (let j = i + 1; j < candles.length; j++) {
-      const c = candles[j];
-      if (gap.type === 'bullish' && c.low <= gap.low) { filled = true; break; }
-      if (gap.type === 'bearish' && c.high >= gap.high) { filled = true; break; }
-    }
-    gaps.push({
-      type: gap.type,
-      low: gap.low,
-      high: gap.high,
-      time: candles[i - 1].time,
-      filled: filled,
-    });
-  }
-  return gaps;
-}
-
-// Store closed candles only and recalculate gaps from them
+// Store closed candles only and recalculate fair value gaps from them
 function setCandles(name, candles) {
   state.candles[name] = candles;
-  state.gaps[name] = findGaps(candles);
+  state.gaps[name] = detectFvgs(candles, name);
 }
 
 // Send a high priority push to the tablet through Expo's push service.
@@ -312,6 +280,7 @@ const server = http.createServer((req, res) => {
       tf: tf,
       candles: state.candles[tf] || [],
       obs: (state.obs[tf] || []).filter((ob) => ob.status !== 'invalidated'),
+      gaps: (state.gaps[tf] || []).filter((g) => !g.filled),
     }));
   } else if (path === '/gaps') {
     const summary = {};
