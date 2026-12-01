@@ -10,7 +10,8 @@ import Chart from './Chart';
 const SERVER_URL = 'https://xau-alerts-app.onrender.com';
 const PROJECT_ID = '7fcdc767-aebd-48a2-b9d8-3e0d99ad2132';
 const POLL_MS = 15000;
-const TF_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h'];
+// 1m order block cards removed. Order blocks show on 5m, 15m and 1h.
+const TF_ORDER = ['3m', '5m', '15m', '30m', '1h'];
 const MAX_PER_TF = 5;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
