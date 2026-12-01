@@ -4,6 +4,7 @@ import { WebView } from 'react-native-webview';
 
 const SERVER_URL = 'https://xau-alerts-app.onrender.com';
 // 3m is chart-only (no order blocks). 5m, 15m, 1h show order block boxes.
+// Fair value gaps show on 3m, 5m, 15m and 1h.
 const TIMEFRAMES = ['3m', '5m', '15m', '1h'];
 
 const buildHtml = (tf, style) => `
@@ -19,6 +20,8 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
 .box{position:absolute;box-sizing:border-box;display:none;}
 .bull{background:rgba(34,197,94,0.55);border:1px solid #22c55e;}
 .bear{background:rgba(239,68,68,0.55);border:1px solid #ef4444;}
+.fvgbull{background:rgba(34,197,94,0.22);border:1px solid rgba(34,197,94,0.6);}
+.fvgbear{background:rgba(239,68,68,0.22);border:1px solid rgba(239,68,68,0.6);}
 #msg{position:absolute;left:6px;top:4px;color:#9ca3af;font:12px sans-serif;display:none;}
 #info{position:absolute;left:6px;bottom:4px;color:#9ca3af;font:11px sans-serif;}
 </style>
@@ -72,6 +75,7 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
   var firstLoad = true;
   var times = [];
   var obs = [];
+  var gaps = [];
   var boxEls = [];
 
   // Server times are UTC strings like "2026-11-05 15:51:00"
@@ -87,7 +91,8 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
     return -1;
   }
 
-  // Draw each live order block as a solid box from its OB candle to the newest candle.
+  // Draw fair value gaps (light green/red) first, then order blocks (solid) on top.
+  // Each box runs from its start candle to the newest candle.
   // Positions use candle index, so boxes line up on the line chart and the candle chart.
   // Boxes are reused and repositioned, not rebuilt, so the chart does not flicker.
   function drawBoxes() {
@@ -96,14 +101,35 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
     var lastIdx = times.length - 1;
     var rightX = lastIdx >= 0 ? ts.logicalToCoordinate(lastIdx) : null;
     var used = 0;
-    var drawn = 0;
+    var drawnOb = 0;
+    var drawnGap = 0;
 
+    var items = [];
+    gaps.forEach(function (g) {
+      items.push({
+        start: g.startTime,
+        top: g.top,
+        bottom: g.bottom,
+        cls: g.direction === 'bullish' ? 'fvgbull' : 'fvgbear',
+        kind: 'gap'
+      });
+    });
     obs.forEach(function (ob) {
-      var idx = indexFor(toSec(ob.startTime));
+      items.push({
+        start: ob.startTime,
+        top: ob.top,
+        bottom: ob.bottom,
+        cls: ob.direction === 'bullish' ? 'bull' : 'bear',
+        kind: 'ob'
+      });
+    });
+
+    items.forEach(function (it) {
+      var idx = indexFor(toSec(it.start));
       if (idx < 0) return;
       var x1 = ts.logicalToCoordinate(idx);
-      var y1 = series.priceToCoordinate(ob.top);
-      var y2 = series.priceToCoordinate(ob.bottom);
+      var y1 = series.priceToCoordinate(it.top);
+      var y2 = series.priceToCoordinate(it.bottom);
       if (x1 === null || y1 === null || y2 === null) return;
 
       var x2 = rightX === null ? width : rightX;
@@ -118,9 +144,9 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
         boxEls[used] = div;
       }
       used++;
-      drawn++;
+      if (it.kind === 'gap') { drawnGap++; } else { drawnOb++; }
 
-      div.className = 'box ' + (ob.direction === 'bullish' ? 'bull' : 'bear');
+      div.className = 'box ' + it.cls;
       div.style.display = 'block';
       div.style.left = left + 'px';
       div.style.width = (right - left) + 'px';
@@ -134,7 +160,10 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
     }
 
     // Small counter so you can see how many boxes arrived and how many were drawn
-    info.textContent = obs.length ? (TF + ' OB: ' + drawn + ' of ' + obs.length + ' drawn') : '';
+    var parts = [];
+    if (obs.length) parts.push(TF + ' OB: ' + drawnOb + ' of ' + obs.length + ' drawn');
+    if (gaps.length) parts.push('FVG: ' + drawnGap + ' of ' + gaps.length + ' open');
+    info.textContent = parts.join(' | ');
   }
 
   function load() {
@@ -156,6 +185,7 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
         }
         times = candles.map(function (c) { return toSec(c.time); });
         obs = json.obs || [];
+        gaps = json.gaps || [];
         if (firstLoad && candles.length) {
           chart.timeScale().fitContent();
           firstLoad = false;
