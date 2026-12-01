@@ -23,7 +23,7 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
 .fvgbull{background:rgba(34,197,94,0.22);border:1px solid rgba(34,197,94,0.6);}
 .fvgbear{background:rgba(239,68,68,0.22);border:1px solid rgba(239,68,68,0.6);}
 #msg{position:absolute;left:6px;top:4px;color:#9ca3af;font:12px sans-serif;display:none;}
-#info{position:absolute;left:6px;bottom:4px;color:#9ca3af;font:11px sans-serif;}
+#info{position:absolute;left:6px;bottom:4px;color:#d1d5db;font:11px sans-serif;white-space:pre-line;}
 </style>
 </head>
 <body>
@@ -44,10 +44,15 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
   var msg = document.getElementById('msg');
   var info = document.getElementById('info');
 
+  window.onerror = function (message) {
+    info.textContent = 'JS error: ' + message;
+  };
+
   function showMsg(text) {
     msg.textContent = text;
     msg.style.display = text ? 'block' : 'none';
   }
+
   showMsg('Loading...');
 
   var chart = LightweightCharts.createChart(chartEl, {
@@ -74,6 +79,7 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
 
   var firstLoad = true;
   var times = [];
+  var firstTime = '-';
   var obs = [];
   var gaps = [];
   var boxEls = [];
@@ -96,74 +102,87 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
   // Positions use candle index, so boxes line up on the line chart and the candle chart.
   // Boxes are reused and repositioned, not rebuilt, so the chart does not flicker.
   function drawBoxes() {
-    var ts = chart.timeScale();
-    var width = chartEl.clientWidth;
-    var lastIdx = times.length - 1;
-    var rightX = lastIdx >= 0 ? ts.logicalToCoordinate(lastIdx) : null;
-    var used = 0;
-    var drawnOb = 0;
-    var drawnGap = 0;
+    try {
+      var ts = chart.timeScale();
+      var width = chartEl.clientWidth;
+      var lastIdx = times.length - 1;
+      var rightX = lastIdx >= 0 ? ts.logicalToCoordinate(lastIdx) : null;
+      var used = 0;
+      var drawnOb = 0;
+      var drawnGap = 0;
+      var skipTime = 0;
+      var skipCoord = 0;
+      var skipOff = 0;
+      var items = [];
 
-    var items = [];
-    gaps.forEach(function (g) {
-      items.push({
-        start: g.startTime,
-        top: g.top,
-        bottom: g.bottom,
-        cls: g.direction === 'bullish' ? 'fvgbull' : 'fvgbear',
-        kind: 'gap'
+      gaps.forEach(function (g) {
+        items.push({
+          start: g.startTime,
+          top: g.top,
+          bottom: g.bottom,
+          cls: g.direction === 'bullish' ? 'fvgbull' : 'fvgbear',
+          kind: 'gap'
+        });
       });
-    });
-    obs.forEach(function (ob) {
-      items.push({
-        start: ob.startTime,
-        top: ob.top,
-        bottom: ob.bottom,
-        cls: ob.direction === 'bullish' ? 'bull' : 'bear',
-        kind: 'ob'
+      obs.forEach(function (ob) {
+        items.push({
+          start: ob.startTime,
+          top: ob.top,
+          bottom: ob.bottom,
+          cls: ob.direction === 'bullish' ? 'bull' : 'bear',
+          kind: 'ob'
+        });
       });
-    });
 
-    items.forEach(function (it) {
-      var idx = indexFor(toSec(it.start));
-      if (idx < 0) return;
-      var x1 = ts.logicalToCoordinate(idx);
-      var y1 = series.priceToCoordinate(it.top);
-      var y2 = series.priceToCoordinate(it.bottom);
-      if (x1 === null || y1 === null || y2 === null) return;
+      items.forEach(function (it) {
+        var idx = indexFor(toSec(it.start));
+        if (idx < 0) { skipTime++; return; }
+        var x1 = ts.logicalToCoordinate(idx);
+        var y1 = series.priceToCoordinate(it.top);
+        var y2 = series.priceToCoordinate(it.bottom);
+        if (x1 === null || y1 === null || y2 === null) { skipCoord++; return; }
+        var x2 = rightX === null ? width : rightX;
+        var left = Math.max(0, Math.min(x1, x2));
+        var right = Math.min(width, Math.max(x1, x2));
+        if (right <= left) { skipOff++; return; }
 
-      var x2 = rightX === null ? width : rightX;
-      var left = Math.max(0, Math.min(x1, x2));
-      var right = Math.min(width, Math.max(x1, x2));
-      if (right <= left) return;
+        var div = boxEls[used];
+        if (!div) {
+          div = document.createElement('div');
+          overlay.appendChild(div);
+          boxEls[used] = div;
+        }
+        used++;
+        if (it.kind === 'gap') { drawnGap++; } else { drawnOb++; }
+        div.className = 'box ' + it.cls;
+        div.style.display = 'block';
+        div.style.left = left + 'px';
+        div.style.width = (right - left) + 'px';
+        div.style.top = Math.min(y1, y2) + 'px';
+        div.style.height = Math.max(2, Math.abs(y2 - y1)) + 'px';
+      });
 
-      var div = boxEls[used];
-      if (!div) {
-        div = document.createElement('div');
-        overlay.appendChild(div);
-        boxEls[used] = div;
+      // Hide any spare boxes left over from before
+      for (var i = used; i < boxEls.length; i++) {
+        boxEls[i].style.display = 'none';
       }
-      used++;
-      if (it.kind === 'gap') { drawnGap++; } else { drawnOb++; }
 
-      div.className = 'box ' + it.cls;
-      div.style.display = 'block';
-      div.style.left = left + 'px';
-      div.style.width = (right - left) + 'px';
-      div.style.top = Math.min(y1, y2) + 'px';
-      div.style.height = Math.max(2, Math.abs(y2 - y1)) + 'px';
-    });
-
-    // Hide any spare boxes left over from before
-    for (var i = used; i < boxEls.length; i++) {
-      boxEls[i].style.display = 'none';
+      // Diagnostic text: always shown so we can see what the chart received
+      var lines = [];
+      lines.push(TF + ' | candles ' + times.length + ', first ' + firstTime);
+      lines.push('OB got ' + obs.length + ', drawn ' + drawnOb +
+        ' | FVG got ' + gaps.length + ', drawn ' + drawnGap);
+      if (skipTime || skipCoord || skipOff) {
+        lines.push('skipped: no matching candle ' + skipTime +
+          ', no position ' + skipCoord + ', offscreen ' + skipOff);
+      }
+      if (obs.length) {
+        lines.push('first OB start ' + obs[0].startTime);
+      }
+      info.textContent = lines.join('\\n');
+    } catch (e) {
+      info.textContent = TF + ' draw error: ' + (e && e.message ? e.message : e);
     }
-
-    // Small counter so you can see how many boxes arrived and how many were drawn
-    var parts = [];
-    if (obs.length) parts.push(TF + ' OB: ' + drawnOb + ' of ' + obs.length + ' drawn');
-    if (gaps.length) parts.push('FVG: ' + drawnGap + ' of ' + gaps.length + ' open');
-    info.textContent = parts.join(' | ');
   }
 
   function load() {
@@ -184,6 +203,7 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
           }));
         }
         times = candles.map(function (c) { return toSec(c.time); });
+        firstTime = candles.length ? candles[0].time : '-';
         obs = json.obs || [];
         gaps = json.gaps || [];
         if (firstLoad && candles.length) {
@@ -197,6 +217,7 @@ html,body{margin:0;padding:0;height:100%;background:#0b0f1a;overflow:hidden;}
       })
       .catch(function (e) {
         showMsg('Chart not loaded: ' + e.message + '. Retrying...');
+        info.textContent = TF + ' load error: ' + e.message;
       });
   }
 
@@ -252,6 +273,7 @@ export default function Chart() {
           <Text style={[styles.toggleText, style === '2' && styles.toggleTextActive]}>Line</Text>
         </TouchableOpacity>
       </View>
+
       <WebView
         key={tf + style}
         originWhitelist={['*']}
